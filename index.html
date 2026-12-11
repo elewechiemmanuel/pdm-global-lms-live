@@ -193,9 +193,9 @@
     <!-- Admin Worker Dashboard Modal -->
     <div id="dashboardModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
         <div class="bg-white rounded-2xl shadow-2xl max-w-5xl w-full overflow-hidden border border-slate-200 max-h-[90vh] flex flex-col">
-            <div class="bg-purple-900 text-white px-6 py-4 flex items-center justify-between">
+            <div class="bg-purple-900 text-white px-6 py-4 flex flex-wrap items-center justify-between gap-2">
                 <span class="font-bold text-sm"><i class="fa-solid fa-users-line"></i> Admin Worker Progress Dashboard</span>
-                <div class="flex items-center gap-3">
+                <div class="flex flex-wrap items-center gap-2 sm:gap-3">
                     <button onclick="openAdminRegisterModal()" class="text-xs bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-semibold shadow flex items-center gap-1.5 transition">
                         <i class="fa-solid fa-user-plus"></i> Register User
                     </button>
@@ -207,6 +207,31 @@
             </div>
             
             <div class="p-6 overflow-y-auto flex-grow">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                    <p class="text-[11px] text-slate-500">Select a department from the dropdown in any row to assign or update that worker's department.</p>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <label for="dashboardDeptFilter" class="text-xs font-bold text-slate-700 uppercase">Filter:</label>
+                        <select
+                            id="dashboardDeptFilter"
+                            onchange="applyDashboardFilter()"
+                            class="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-purple-900 focus:outline-none focus:ring-2 focus:ring-purple-600 cursor-pointer"
+                        >
+                            <option value="ALL">All Departments</option>
+                            <option value="Medical">Medical</option>
+                            <option value="Choir">Choir</option>
+                            <option value="Media">Media</option>
+                            <option value="Welfare">Welfare</option>
+                            <option value="Prayer">Prayer</option>
+                            <option value="Protocol">Protocol</option>
+                            <option value="Decoration">Decoration</option>
+                            <option value="Ushering">Ushering</option>
+                            <option value="Others">Others</option>
+                            <option value="Unassigned">Unassigned</option>
+                        </select>
+                        <span id="dashboardFilterCount" class="text-[11px] font-semibold text-slate-500"></span>
+                    </div>
+                </div>
+
                 <table class="w-full text-left border-collapse text-xs">
                     <thead>
                         <tr class="bg-slate-100 text-slate-700 uppercase">
@@ -406,6 +431,17 @@
         const db = firebase.firestore();
 
         const COURSE_SCHEMA_VERSION = 2;
+        const DEPARTMENT_OPTIONS = [
+            "Medical",
+            "Choir",
+            "Media",
+            "Welfare",
+            "Prayer",
+            "Protocol",
+            "Decoration",
+            "Ushering",
+            "Others"
+        ];
 
         const OFFICIAL_COURSE_MODULES = [
             {
@@ -1001,6 +1037,11 @@
                 .replace(/'/g, '&#39;');
         }
 
+        function isAdminAccount(user) {
+            const email = (user?.email || '').toLowerCase();
+            return email.includes('admin') || email === 'pastorhelen@pdmglobal.org';
+        }
+
         auth.onAuthStateChanged(async (user) => {
             if (user) {
                 currentUserEmail = user.email || "";
@@ -1017,7 +1058,7 @@
                         if (data.fullName && data.fullName.trim()) {
                             workerFullName = data.fullName.trim();
                         }
-                        if (data.department && String(data.department).trim()) {
+                        if (data.department && String(data.department).trim() && data.department !== 'Unassigned') {
                             workerDepartment = String(data.department).trim();
                         }
                         highestCompletedModule = data.highestCompletedModule || 1;
@@ -1037,7 +1078,7 @@
                     ? `${workerFullName} • ${workerDepartment}`
                     : workerFullName;
 
-                if ((user.email && user.email.includes('admin')) || user.email === 'pastorhelen@pdmglobal.org') {
+                if (isAdminAccount(user)) {
                     document.getElementById('adminNavBtn').classList.remove('hidden');
                     document.getElementById('dashboardNavBtn').classList.remove('hidden');
                 } else {
@@ -1451,6 +1492,108 @@
         function openAdminRegisterModal() { document.getElementById('adminRegisterModal').classList.remove('hidden'); }
         function closeAdminRegisterModal() { document.getElementById('adminRegisterModal').classList.add('hidden'); }
 
+        function getFilteredWorkers() {
+            const filterEl = document.getElementById('dashboardDeptFilter');
+            const selectedDept = filterEl ? filterEl.value : 'ALL';
+            if (!selectedDept || selectedDept === 'ALL') {
+                return cachedWorkersData;
+            }
+            return cachedWorkersData.filter(w => (w.department || 'Unassigned') === selectedDept);
+        }
+
+        function renderWorkersTableRows(rowsData) {
+            const tbody = document.getElementById('workersTableBody');
+            const countEl = document.getElementById('dashboardFilterCount');
+            const filterEl = document.getElementById('dashboardDeptFilter');
+            const selectedDept = filterEl ? filterEl.value : 'ALL';
+
+            if (countEl) {
+                countEl.innerText = selectedDept === 'ALL'
+                    ? `${rowsData.length} total`
+                    : `${rowsData.length} in ${selectedDept}`;
+            }
+
+            if (!rowsData || rowsData.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-slate-500">No worker records match the selected department.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = rowsData.map((w, idx) => `
+                <tr class="border-b hover:bg-slate-50">
+                    <td class="p-3 font-medium text-slate-600">${idx + 1}</td>
+                    <td class="p-3 font-semibold text-slate-800">${escapeHtml(w.fullName)}</td>
+                    <td class="p-3">${renderDepartmentSelect(w.id, w.department)}</td>
+                    <td class="p-3 text-slate-600">${escapeHtml(w.email)}</td>
+                    <td class="p-3 text-slate-700">${escapeHtml(w.progressLabel)}</td>
+                    <td class="p-3">
+                        <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                            w.status === 'Completed'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800'
+                        }">
+                            ${escapeHtml(w.status)}
+                        </span>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function applyDashboardFilter() {
+            renderWorkersTableRows(getFilteredWorkers());
+        }
+
+        function renderDepartmentSelect(workerId, currentDept) {
+            const normalized = (currentDept && currentDept !== 'Unassigned') ? currentDept : '';
+            const optionsHtml = [
+                `<option value="" ${normalized === '' ? 'selected' : ''}>Unassigned</option>`,
+                ...DEPARTMENT_OPTIONS.map(dept =>
+                    `<option value="${escapeHtml(dept)}" ${normalized === dept ? 'selected' : ''}>${escapeHtml(dept)}</option>`
+                )
+            ].join('');
+
+            return `
+                <select
+                    aria-label="Assign department for ${escapeHtml(workerId)}"
+                    onchange="updateWorkerDepartment('${escapeHtml(workerId)}', this.value, this)"
+                    class="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-purple-900 focus:outline-none focus:ring-2 focus:ring-purple-600 cursor-pointer"
+                >
+                    ${optionsHtml}
+                </select>
+            `;
+        }
+
+        async function updateWorkerDepartment(userId, selectedDept, selectEl) {
+            const deptValue = selectedDept || 'Unassigned';
+            if (selectEl) selectEl.disabled = true;
+
+            try {
+                await db.collection('users').doc(userId).set({
+                    department: deptValue
+                }, { merge: true });
+
+                const worker = cachedWorkersData.find(w => w.id === userId);
+                if (worker) {
+                    worker.department = deptValue;
+                }
+
+                if (auth.currentUser && auth.currentUser.uid === userId) {
+                    workerDepartment = deptValue === 'Unassigned' ? '' : deptValue;
+                    document.getElementById('navUserName').innerText = workerDepartment
+                        ? `${workerFullName} • ${workerDepartment}`
+                        : workerFullName;
+                    updateProgressUI();
+                }
+
+                applyDashboardFilter();
+            } catch (err) {
+                console.error("Failed to assign department:", err);
+                alert("Could not update department: " + err.message);
+                await openDashboardModal();
+            } finally {
+                if (selectEl) selectEl.disabled = false;
+            }
+        }
+
         async function openDashboardModal() {
             document.getElementById('dashboardModal').classList.remove('hidden');
             const tbody = document.getElementById('workersTableBody');
@@ -1489,24 +1632,7 @@
                     return;
                 }
 
-                tbody.innerHTML = cachedWorkersData.map((w, idx) => `
-                    <tr class="border-b hover:bg-slate-50">
-                        <td class="p-3 font-medium text-slate-600">${idx + 1}</td>
-                        <td class="p-3 font-semibold text-slate-800">${escapeHtml(w.fullName)}</td>
-                        <td class="p-3 text-purple-800 font-medium">${escapeHtml(w.department)}</td>
-                        <td class="p-3 text-slate-600">${escapeHtml(w.email)}</td>
-                        <td class="p-3 text-slate-700">${escapeHtml(w.progressLabel)}</td>
-                        <td class="p-3">
-                            <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold ${
-                                w.status === 'Completed'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-amber-100 text-amber-800'
-                            }">
-                                ${escapeHtml(w.status)}
-                            </span>
-                        </td>
-                    </tr>
-                `).join('');
+                applyDashboardFilter();
             } catch (err) {
                 console.error("Error loading worker records:", err);
                 tbody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-rose-600">Failed to load worker records: ${escapeHtml(err.message)}</td></tr>`;
@@ -1561,13 +1687,18 @@
         }
 
         function downloadWorkerReport() {
-            if (!cachedWorkersData || cachedWorkersData.length === 0) {
-                alert("No worker records available to export. Open the dashboard first.");
+            const rowsToExport = getFilteredWorkers();
+            if (!rowsToExport || rowsToExport.length === 0) {
+                alert("No worker records available to export for the current view.");
                 return;
             }
 
+            const filterEl = document.getElementById('dashboardDeptFilter');
+            const selectedDept = filterEl ? filterEl.value : 'ALL';
+            const deptSlug = selectedDept === 'ALL' ? 'All_Departments' : selectedDept.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
             const headers = ["S/N", "Full Name", "Department", "Email Address", "Progress Level", "Status", "Certificate No"];
-            const rows = cachedWorkersData.map((w, idx) => [
+            const rows = rowsToExport.map((w, idx) => [
                 idx + 1,
                 w.fullName,
                 w.department,
@@ -1585,7 +1716,7 @@
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
-            link.download = `PDM_Workers_Progress_Report_${new Date().toISOString().slice(0, 10)}.csv`;
+            link.download = `PDM_Workers_Progress_${deptSlug}_${new Date().toISOString().slice(0, 10)}.csv`;
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
